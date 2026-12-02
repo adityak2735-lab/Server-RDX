@@ -1888,7 +1888,6 @@ async def main():
     )
 
     bot_app = Application.builder().token(BOT_TOKEN).request(request).build()
-    bot_app.add_error_handler(on_error)
     bot_app.add_handler(CommandHandler("start", cmd_start))
     bot_app.add_handler(CallbackQueryHandler(on_callback))
     bot_app.add_handler(
