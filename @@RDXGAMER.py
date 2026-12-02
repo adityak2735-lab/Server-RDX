@@ -1899,9 +1899,14 @@ def main():
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.TEXT | filters.PHOTO | filters.VIDEO | filters.Document.ALL, on_message))
-
-    log.info("Bot starting...")
-    app.run_polling()
+from aiohttp import web
+async def handle(request):
+return web.Response(text="Bot is running")
+app.add_routes([web.get('/', handle)])
+runner = web.AppRunner(app)
+await runner.setup()
+site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', 10000)))
+await site.start()
 
 
 if __name__ == "__main__":
