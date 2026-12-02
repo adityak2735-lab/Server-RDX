@@ -43,6 +43,7 @@ ADMIN_IDS is your numeric Telegram user ID; multiple IDs may be comma-separated.
 After first run, admins are stored in the database and persist across restarts.
 """
 
+import asyncio
 import logging
 import os
 import random
@@ -72,7 +73,7 @@ from telegram.request import HTTPXRequest
 # --------------------------------------------------------------------------
 # CONFIG — fill these in
 # --------------------------------------------------------------------------
-BOT_TOKEN = "9007618837:AAGZToxhy4W9MRnLZM_wuTf7xP2BXHD-uvg"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 
 # Seed admin(s) — inserted into the `admins` DB table the first time the bot
 # runs. After that, admins are managed from the DB (Admin Panel > Add/Remove
@@ -1864,55 +1865,65 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # MAIN
 # --------------------------------------------------------------------------
 
-async def on_error(update, context: ContextTypes.DEFAULT_TYPE):
-    """
-    Global error handler. Without this, PTB just logs "No error handlers
-    are registered" and the raw traceback for every failure — including
-    routine, self-recovering ones like a network timeout talking to
-    Telegram's API. This logs them cleanly instead of crashing the
-    handler, and the bot keeps running either way (PTB always continues
-    processing the next update regardless of whether a handler is
-    registered — this only changes what gets logged).
-    """
-    log.error("Unhandled exception while processing an update", exc_info=context.error)
+from aiohttp import web
 
 
-def main():
+async def handle_health(request):
+    return web.Response(text="Bot is running")
+
+
+async def main():
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN is missing. Set it securely in your Termux environment before running the bot.")
+        raise RuntimeError(
+            "BOT_TOKEN is missing. Set the BOT_TOKEN environment variable."
+        )
+
     init_db()
-    # Longer, more forgiving network timeouts — a slow/unstable connection
-    # from the server to api.telegram.org (ConnectTimeout, ReadTimeout) is
-    # an infrastructure issue PTB's defaults are fairly strict about; these
-    # give retries more room before giving up. This doesn't fix an actually
-    # broken network path (firewall/DNS/no route to api.telegram.org), only
-    # transient slowness.
+
     request = HTTPXRequest(
         connect_timeout=20.0,
         read_timeout=20.0,
         write_timeout=20.0,
         pool_timeout=20.0,
     )
-    app = Application.builder().token(BOT_TOKEN).request(request).build()
-    app.add_error_handler(on_error)
 
-    app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CallbackQueryHandler(on_callback))
-    app.add_handler(MessageHandler(filters.TEXT | filters.PHOTO | filters.VIDEO | filters.Document.ALL, on_message))
-from aiohttp import web
-async def handle(request):
-      return web.Response(text="Bot is running")
-app.add_routes([web.get('/', handle)])
-async def start_server():
- 
-     runner = web.AppRunner
-     (app)
+    bot_app = Application.builder().token(BOT_TOKEN).request(request).build()
+    bot_app.add_error_handler(on_error)
+    bot_app.add_handler(CommandHandler("start", cmd_start))
+    bot_app.add_handler(CallbackQueryHandler(on_callback))
+    bot_app.add_handler(
+        MessageHandler(
+            filters.TEXT | filters.PHOTO | filters.VIDEO | filters.Document.ALL,
+            on_message,
+        )
+    )
 
-     await runner.setup()
- site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', 10000)))
-await site.start()
+    # Run the Telegram bot and the Render health-check web server on one loop.
+    web_app = web.Application()
+    web_app.router.add_get("/", handle_health)
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        int(os.environ.get("PORT", 10000)),
+    )
+
+    await bot_app.initialize()
+    await bot_app.start()
+    await bot_app.updater.start_polling()
+    await site.start()
+
+    log.info("Telegram bot and health-check server started.")
+
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await bot_app.updater.stop()
+        await bot_app.stop()
+        await bot_app.shutdown()
+        await runner.cleanup()
 
 
 if __name__ == "__main__":
-    main()
-    await start_server()
+    asyncio.run(main())
