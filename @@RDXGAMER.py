@@ -1903,11 +1903,16 @@ from aiohttp import web
 async def handle(request):
       return web.Response(text="Bot is running")
 app.add_routes([web.get('/', handle)])
-runner = web.AppRunner(app)
-await runner.setup()
-site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', 10000)))
+async def start_server():
+ 
+ runner = web.AppRunner
+ (app)
+
+ await runner.setup()
+ site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', 10000)))
 await site.start()
 
 
 if __name__ == "__main__":
     main()
+    await start_server()
